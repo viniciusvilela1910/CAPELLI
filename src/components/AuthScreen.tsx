@@ -53,7 +53,7 @@ export function AuthScreen({ initialized, envPasscodeConfigured, onAuthenticated
         <div className="lg:col-span-6 relative hidden lg:block overflow-hidden border-r border-neutral-800/80">
           {!heroImgFailed ? (
             <img
-              src="/src/assets/images/capelli_salon_hero_1797547348781.jpg"
+              src={`${import.meta.env.BASE_URL}src/assets/images/capelli_salon_hero_1797547348781.jpg`}
               alt="Interior do salão CAPELLI em preto, mármore claro e detalhes dourados"
               referrerPolicy="no-referrer"
               onError={() => setHeroImgFailed(true)}

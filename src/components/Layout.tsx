@@ -19,6 +19,7 @@ import { apiFetch } from '../lib/api';
 import { formatCurrency, formatDateBr } from '../lib/format';
 import type { AppNotification, AppView, AuthUser } from '../types';
 import { CapelliLogo } from './CapelliLogo';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface LayoutProps {
   activeView: AppView;
@@ -201,12 +202,15 @@ export function Layout({
           ))}
         </nav>
 
-        <div className="p-4 border-t border-neutral-800/90 flex items-center justify-between gap-2">
-          <div className="min-w-0">
-            <p className="text-sm font-medium text-white truncate">{user.name}</p>
-            <p className="text-xs text-neutral-400 truncate">
-              {user.role === 'owner' ? 'Proprietária · Acesso livre' : 'Equipe'}
-            </p>
+        <div className="p-4 border-t border-neutral-800/90 space-y-3">
+          <PWAInstallButton />
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <p className="text-sm font-medium text-white truncate">{user.name}</p>
+              <p className="text-xs text-neutral-400 truncate">
+                {user.role === 'owner' ? 'Proprietária · Acesso livre' : 'Equipe'}
+              </p>
+            </div>
           </div>
         </div>
       </aside>
@@ -345,8 +349,11 @@ export function Layout({
             )}
           </div>
 
-          {/* Right actions: Mobile Search + Notifications + Mobile Menu */}
+          {/* Right actions: Install + Mobile Search + Notifications + Mobile Menu */}
           <div className="flex items-center gap-1.5 shrink-0">
+            <div className="lg:hidden">
+              <PWAInstallButton compact />
+            </div>
             <button
               type="button"
               onClick={() => setSearchOpenMobile((v) => !v)}
@@ -550,12 +557,15 @@ export function Layout({
               ))}
             </div>
 
-            <div className="pt-4 border-t border-neutral-800 flex items-center justify-between">
-              <div>
-                <p className="text-sm font-medium">{user.name}</p>
-                <p className="text-xs text-neutral-400">
-                  {user.role === 'owner' ? 'Proprietária · Acesso livre' : user.email}
-                </p>
+            <div className="pt-4 border-t border-neutral-800 space-y-3">
+              <PWAInstallButton />
+              <div className="flex items-center justify-between">
+                <div>
+                  <p className="text-sm font-medium">{user.name}</p>
+                  <p className="text-xs text-neutral-400">
+                    {user.role === 'owner' ? 'Proprietária · Acesso livre' : user.email}
+                  </p>
+                </div>
               </div>
             </div>
           </div>

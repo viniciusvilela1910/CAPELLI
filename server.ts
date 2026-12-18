@@ -15,6 +15,10 @@ async function startServer() {
 
   const isProd = process.env.NODE_ENV === 'production';
 
+  app.get('/', (_req, res) => {
+    res.redirect(302, '/CAPELLI/');
+  });
+
   if (!isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
@@ -24,6 +28,7 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
+    app.use('/CAPELLI', express.static(distDir));
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       const indexHtml = path.join(distDir, 'index.html');
@@ -36,7 +41,7 @@ async function startServer() {
   }
 
   app.listen(PORT, '0.0.0.0', () => {
-    console.log(`CAPELLI server listening on http://0.0.0.0:${PORT}`);
+    console.log(`CAPELLI server listening on http://0.0.0.0:${PORT}/CAPELLI/`);
   });
 }
 

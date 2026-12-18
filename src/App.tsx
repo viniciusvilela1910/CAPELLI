@@ -14,6 +14,7 @@ import { InventoryView } from './components/InventoryView';
 import { EngagementView } from './components/EngagementView';
 import { CalculatorView } from './components/CalculatorView';
 import { SettingsView } from './components/SettingsView';
+import { OfflineIndicator } from './components/PWAInstallButton';
 
 export default function App() {
   const [booting, setBooting] = useState(true);
@@ -148,11 +149,14 @@ export default function App() {
 
   if (activeView === 'evo') {
     return (
-      <EvoAiView
-        salonName={settings?.salonName || 'CAPELLI'}
-        onExit={() => handleNavigate('dashboard')}
-        onNavigate={handleNavigate}
-      />
+      <>
+        <EvoAiView
+          salonName={settings?.salonName || 'CAPELLI'}
+          onExit={() => handleNavigate('dashboard')}
+          onNavigate={handleNavigate}
+        />
+        <OfflineIndicator />
+      </>
     );
   }
 
@@ -220,6 +224,7 @@ export default function App() {
         onClose={() => setAdminModalOpen(false)}
         onSettingsUpdated={(updated) => setSettings(updated)}
       />
+      <OfflineIndicator />
     </>
   );
 }

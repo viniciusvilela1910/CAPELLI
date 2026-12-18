@@ -375,6 +375,7 @@ export interface AiMemory {
   factKey: string;
   factText: string;
   category: string;
+  sourceConversationId?: string | null;
   createdAt: string;
   updatedAt: string;
 }

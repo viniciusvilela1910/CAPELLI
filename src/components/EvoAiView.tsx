@@ -22,9 +22,20 @@ import {
   X,
   Zap,
 } from 'lucide-react';
-import { apiFetch, downloadTextFile, getAuthToken } from '../lib/api';
+import { apiFetch, downloadTextFile } from '../lib/api';
 import { formatDateTimeBr } from '../lib/format';
-import type { AiMemory, AppView, EvoConversation, EvoMessage } from '../types';
+import {
+  createLocalEvoConversation,
+  deleteLocalEvoConversation,
+  deleteLocalMemory,
+  getLocalEvoConversations,
+  getLocalEvoMessages,
+  getLocalMemories,
+  mergeExternalMemories,
+  sendLocalEvoMessage,
+  type LocalSalonContext,
+} from '../lib/localAiEngine';
+import type { AiMemory, AppView, Appointment, Client, EvoConversation, EvoMessage, Product, Service } from '../types';
 
 interface EvoAiViewProps {
   salonName?: string;
@@ -118,46 +129,82 @@ export function EvoAiView({ salonName = 'CAPELLI', onExit, onNavigate }: EvoAiVi
         (window as unknown as { webkitSpeechRecognition?: unknown }).webkitSpeechRecognition
     );
 
+  const salonCtxRef = useRef<LocalSalonContext>({
+    salonName,
+    clients: [],
+    services: [],
+    products: [],
+    todayAppointments: [],
+  });
+
+  async function refreshSalonContext() {
+    try {
+      const [clRes, svRes, prRes, dashRes, setRes] = await Promise.all([
+        apiFetch<{ clients: Client[] }>('/api/clients').catch(() => ({ clients: [] })),
+        apiFetch<{ services: Service[] }>('/api/services').catch(() => ({ services: [] })),
+        apiFetch<{ products: Product[] }>('/api/products').catch(() => ({ products: [] })),
+        apiFetch<{ todayAppointments: Appointment[]; todayRevenue: number; monthRevenue: number }>(
+          '/api/dashboard'
+        ).catch(() => ({ todayAppointments: [], todayRevenue: undefined, monthRevenue: undefined })),
+        apiFetch<{ settings: { salonName?: string; evoAiTone?: string } }>('/api/settings').catch(() => ({
+          settings: { salonName: undefined as string | undefined, evoAiTone: undefined as string | undefined },
+        })),
+      ]);
+      salonCtxRef.current = {
+        salonName: setRes.settings?.salonName || salonName,
+        evoAiTone: setRes.settings?.evoAiTone,
+        clients: clRes.clients || [],
+        services: svRes.services || [],
+        products: prRes.products || [],
+        todayAppointments: dashRes.todayAppointments || [],
+        todayRevenue: dashRes.todayRevenue,
+        monthRevenue: dashRes.monthRevenue,
+      };
+    } catch {
+      // keep existing context
+    }
+  }
+
   async function loadMemories() {
+    const localMems = getLocalMemories();
+    setMemories(localMems);
     try {
       const res = await apiFetch<{ memories: AiMemory[] }>('/api/ai/memories');
-      setMemories(res.memories);
+      if (Array.isArray(res.memories) && res.memories.length > 0) {
+        mergeExternalMemories(res.memories);
+        setMemories(getLocalMemories());
+      }
     } catch {
-      // ignore
+      // local memories already loaded
     }
   }
 
   async function deleteMemory(id: string) {
-    await apiFetch(`/api/ai/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });
-    setMemories((prev) => prev.filter((m) => m.id !== id));
+    deleteLocalMemory(id);
+    setMemories(getLocalMemories());
+    try {
+      await apiFetch(`/api/ai/memories/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    } catch {
+      // ignore if static/offline
+    }
   }
 
   async function loadConversations() {
-    try {
-      const res = await apiFetch<{ conversations: EvoConversation[] }>('/api/ai/evo/conversations');
-      setConversations(res.conversations);
-      if (!activeConvId && res.conversations.length > 0) {
-        setActiveConvId(res.conversations[0].id);
-      }
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar conversas.');
+    const list = getLocalEvoConversations();
+    setConversations(list);
+    if (!activeConvId && list.length > 0) {
+      setActiveConvId(list[0].id);
     }
   }
 
   async function loadMessages(convId: string) {
-    try {
-      const res = await apiFetch<{ messages: EvoMessage[] }>(
-        `/api/ai/evo/conversations/${encodeURIComponent(convId)}/messages`
-      );
-      setMessages(res.messages);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Erro ao carregar mensagens.');
-    }
+    setMessages(getLocalEvoMessages(convId));
   }
 
   useEffect(() => {
     loadConversations();
     loadMemories();
+    refreshSalonContext();
     return () => {
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         window.speechSynthesis.cancel();
@@ -189,22 +236,15 @@ export function EvoAiView({ salonName = 'CAPELLI', onExit, onNavigate }: EvoAiVi
     setMenuOpen(false);
     setPlusMenuOpen(false);
     setDrawerOpen(false);
-    try {
-      const res = await apiFetch<{ conversation: EvoConversation }>('/api/ai/evo/conversations', {
-        method: 'POST',
-        body: JSON.stringify({ title: 'Nova conversa' }),
-      });
-      setConversations((prev) => [res.conversation, ...prev]);
-      setActiveConvId(res.conversation.id);
-      setMessages([]);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível criar conversa.');
-    }
+    const conv = createLocalEvoConversation('Nova conversa');
+    setConversations(getLocalEvoConversations());
+    setActiveConvId(conv.id);
+    setMessages([]);
   }
 
   async function deleteConversation(id: string) {
-    await apiFetch(`/api/ai/evo/conversations/${id}`, { method: 'DELETE' });
-    const next = conversations.filter((c) => c.id !== id);
+    deleteLocalEvoConversation(id);
+    const next = getLocalEvoConversations();
     setConversations(next);
     if (activeConvId === id) {
       setActiveConvId(next[0]?.id ?? null);
@@ -233,100 +273,27 @@ export function EvoAiView({ salonName = 'CAPELLI', onExit, onNavigate }: EvoAiVi
     ]);
 
     try {
-      const headers: Record<string, string> = {
-        'Content-Type': 'application/json',
-        'X-Requested-With': 'CAPELLI-App',
-      };
-      const token = getAuthToken();
-      if (token) {
-        headers.Authorization = `Bearer ${token}`;
-      }
+      await refreshSalonContext();
 
-      const res = await fetch(`/api/ai/evo/conversations/${encodeURIComponent(targetConvId)}/stream`, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers,
-        body: JSON.stringify({ message: content, thinkingLevel: thinkingDepth }),
-      });
-
-      if (!res.ok || !res.body) {
-        const errText = await res.text().catch(() => '');
-        let errMsg = `Erro na comunicação (${res.status}).`;
-        try {
-          const parsed = JSON.parse(errText) as { error?: string };
-          if (parsed?.error) errMsg = parsed.error;
-        } catch {
-          if (errText) errMsg = errText;
+      const result = await sendLocalEvoMessage(
+        targetConvId,
+        content,
+        salonCtxRef.current,
+        (deltaText) => {
+          setMessages((prev) =>
+            prev.map((m) => (m.id === tempAiId ? { ...m, content: m.content + deltaText } : m))
+          );
         }
-        throw new Error(errMsg);
-      }
+      );
 
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let sseBuffer = '';
-      let completed = false;
-
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        sseBuffer += decoder.decode(value, { stream: true });
-
-        let newlineIdx = sseBuffer.indexOf('\n');
-        while (newlineIdx !== -1) {
-          const rawLine = sseBuffer.slice(0, newlineIdx).trim();
-          sseBuffer = sseBuffer.slice(newlineIdx + 1);
-          newlineIdx = sseBuffer.indexOf('\n');
-
-          if (!rawLine.startsWith('data:')) continue;
-          const jsonStr = rawLine.slice(5).trim();
-          if (!jsonStr) continue;
-
-          const evt = JSON.parse(jsonStr) as {
-            type?: string;
-            conversationId?: string;
-            text?: string;
-            error?: string;
-            conversation?: EvoConversation;
-            userMessage?: EvoMessage;
-            assistantMessage?: EvoMessage;
-          };
-
-          if (evt.type === 'start' && evt.conversationId && !activeConvId) {
-            setActiveConvId(evt.conversationId);
-          } else if (evt.type === 'delta' && evt.text) {
-            const deltaText = evt.text;
-            setMessages((prev) =>
-              prev.map((m) => (m.id === tempAiId ? { ...m, content: m.content + deltaText } : m))
-            );
-          } else if (evt.type === 'error') {
-            throw new Error(evt.error || 'Erro ao gerar resposta da EVO AI.');
-          } else if (evt.type === 'done' && evt.conversation && evt.userMessage && evt.assistantMessage) {
-            completed = true;
-            setActiveConvId(evt.conversation.id);
-            setConversations((prev) => {
-              const exists = prev.some((c) => c.id === evt.conversation!.id);
-              if (!exists) return [evt.conversation!, ...prev];
-              return [evt.conversation!, ...prev.filter((c) => c.id !== evt.conversation!.id)];
-            });
-            setMessages((prev) =>
-              prev.map((m) => {
-                if (m.id === tempUserId) return evt.userMessage!;
-                if (m.id === tempAiId) return evt.assistantMessage!;
-                return m;
-              })
-            );
-            loadMemories();
-          }
-        }
-      }
-
-      if (!completed) {
-        await loadConversations();
-      }
+      setActiveConvId(result.conversation.id);
+      setConversations(getLocalEvoConversations());
+      setMessages(getLocalEvoMessages(result.conversation.id));
+      setMemories(getLocalMemories());
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== tempUserId && m.id !== tempAiId));
       setLastFailedPrompt(content);
-      setError(err instanceof Error ? err.message : 'Não foi possível obter resposta da EVO AI.');
+      setError(err instanceof Error ? err.message : 'Não foi possível gerar resposta da EVO AI.');
     } finally {
       setLoading(false);
     }

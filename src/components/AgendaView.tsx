@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import {
+  clearLocalAgendaMessages,
+  getLocalAgendaMessages,
+  markLocalAgendaActionConfirmed,
+  runLocalAgendaChat,
+} from '../lib/localAiEngine';
+import {
   addDaysIso,
   formatDateBr,
   getAppointmentStatusTextClass,
@@ -132,12 +138,7 @@ export function AgendaView({ initialFocusDate, initialAction, onDataChanged }: A
   }
 
   async function loadAiHistory() {
-    try {
-      const res = await apiFetch<{ messages: AgendaAiMessage[] }>('/api/ai/agenda/messages');
-      setAiMessages(res.messages);
-    } catch {
-      // ignore initial
-    }
+    setAiMessages(getLocalAgendaMessages());
   }
 
   useEffect(() => {
@@ -226,13 +227,22 @@ export function AgendaView({ initialFocusDate, initialAction, onDataChanged }: A
     setAiError(null);
     setAiBusy(true);
     try {
-      const res = await apiFetch<{ userMessage: AgendaAiMessage; assistantMessage: AgendaAiMessage }>(
-        '/api/ai/agenda/chat',
-        {
-          method: 'POST',
-          body: JSON.stringify({ message: msg }),
-        }
-      );
+      const today = getTodayIsoDate();
+      const from = addDaysIso(today, -1);
+      const to = addDaysIso(today, 21);
+      const [apptsRes, clRes, svRes, setRes] = await Promise.all([
+        apiFetch<{ appointments: Appointment[] }>(`/api/appointments?from=${from}&to=${to}`),
+        apiFetch<{ clients: Client[] }>('/api/clients'),
+        apiFetch<{ services: Service[] }>('/api/services'),
+        apiFetch<{ settings: SalonSettings }>('/api/settings'),
+      ]);
+
+      const res = runLocalAgendaChat(msg, {
+        appointments: apptsRes.appointments,
+        clients: clRes.clients,
+        services: svRes.services.filter((s) => s.active),
+        settings: setRes.settings,
+      });
       setAiMessages((prev) => [...prev, res.userMessage, res.assistantMessage]);
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Erro ao consultar a Agenda Inteligente.');
@@ -242,10 +252,49 @@ export function AgendaView({ initialFocusDate, initialAction, onDataChanged }: A
   }
 
   async function confirmAiProposal(messageId: string) {
+    const targetMsg = aiMessages.find((m) => m.id === messageId);
+    const act = targetMsg?.proposedAction;
+    if (!act) return;
+
     setAiError(null);
     setAiBusy(true);
     try {
-      await apiFetch(`/api/ai/agenda/confirm/${messageId}`, { method: 'POST' });
+      if (act.action === 'create') {
+        await apiFetch('/api/appointments', {
+          method: 'POST',
+          body: JSON.stringify({
+            clientId: act.clientId,
+            serviceId: act.serviceId || null,
+            serviceName: act.serviceName || 'Atendimento',
+            date: act.date,
+            startTime: act.startTime,
+            durationMinutes: act.durationMinutes || 60,
+            status: 'Confirmado',
+            notes: act.notes || 'Agendado via Agenda Inteligente',
+          }),
+        });
+      } else if (act.action === 'reschedule' && act.appointmentId) {
+        await apiFetch(`/api/appointments/${act.appointmentId}`, {
+          method: 'PUT',
+          body: JSON.stringify({
+            date: act.date,
+            startTime: act.startTime,
+            durationMinutes: act.durationMinutes,
+          }),
+        });
+      } else if (act.action === 'cancel' && act.appointmentId) {
+        await apiFetch(`/api/appointments/${act.appointmentId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ status: 'Cancelado' }),
+        });
+      } else if (act.action === 'update_status' && act.appointmentId && act.status) {
+        await apiFetch(`/api/appointments/${act.appointmentId}`, {
+          method: 'PUT',
+          body: JSON.stringify({ status: act.status }),
+        });
+      }
+
+      markLocalAgendaActionConfirmed(messageId);
       setAiMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, actionConfirmed: true } : m))
       );
@@ -738,8 +787,8 @@ export function AgendaView({ initialFocusDate, initialAction, onDataChanged }: A
             {aiMessages.length > 0 && (
               <button
                 type="button"
-                onClick={async () => {
-                  await apiFetch('/api/ai/agenda/messages', { method: 'DELETE' });
+                onClick={() => {
+                  clearLocalAgendaMessages();
                   setAiMessages([]);
                 }}
                 title="Limpar conversa"

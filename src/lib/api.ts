@@ -1,4 +1,9 @@
+import { handleStaticFallbackRequest } from './localFallbackApi';
+
 let memoryToken: string | null = null;
+let staticFallbackLocked =
+  typeof window !== 'undefined' &&
+  (window.location.hostname.endsWith('github.io') || window.location.protocol === 'file:');
 
 export function setAuthToken(token: string | null): void {
   memoryToken = token;
@@ -9,6 +14,10 @@ export function getAuthToken(): string | null {
 }
 
 export async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
+  if (staticFallbackLocked) {
+    return handleStaticFallbackRequest(url, options) as T;
+  }
+
   const headers = new Headers(options.headers);
   if (!headers.has('Content-Type') && options.body && !(options.body instanceof FormData)) {
     headers.set('Content-Type', 'application/json');
@@ -18,13 +27,28 @@ export async function apiFetch<T>(url: string, options: RequestInit = {}): Promi
     headers.set('Authorization', `Bearer ${memoryToken}`);
   }
 
-  const res = await fetch(url, {
-    ...options,
-    credentials: 'same-origin',
-    headers,
-  });
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      ...options,
+      credentials: 'same-origin',
+      headers,
+    });
+  } catch {
+    return handleStaticFallbackRequest(url, options) as T;
+  }
 
+  const contentType = (res.headers.get('content-type') || '').toLowerCase();
   const text = await res.text();
+
+  if (
+    !contentType.includes('application/json') &&
+    (res.status === 404 || res.status === 405 || text.trimStart().startsWith('<'))
+  ) {
+    staticFallbackLocked = true;
+    return handleStaticFallbackRequest(url, options) as T;
+  }
+
   let data: unknown = null;
   if (text) {
     try {
