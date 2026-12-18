@@ -1,0 +1,6 @@
+{
+  "name": "CAPELLI",
+  "description": "Gestão inteligente para salões de beleza: clientes, agenda inteligente, EVO AI, estoque e finanças.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
